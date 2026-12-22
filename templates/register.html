@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Register | Smart Expense Tracker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 50%, #ecfdf5 100%); }
+        .gradient-header { background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%); }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between text-slate-800">
+
+    <!-- Top Brand Strip -->
+    <header class="gradient-header text-white shadow-md">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap justify-between items-center gap-3">
+            <div class="flex items-center space-x-3">
+                <div class="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-xl shadow-inner">
+                    💰
+                </div>
+                <div>
+                    <div class="flex items-center space-x-2">
+                        <h1 class="text-xl font-bold tracking-tight">Smart Expense Tracker</h1>
+                        <span class="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-400/20 text-emerald-200 border border-emerald-400/30">
+                            ✨ Developed by Disha Prajapati
+                        </span>
+                    </div>
+                    <p class="text-xs text-blue-200">AI-Assisted Personal Financial Management</p>
+                </div>
+            </div>
+            <a href="/login" class="bg-white/15 hover:bg-white/25 text-white text-xs font-semibold px-4 py-2 rounded-lg border border-white/20 transition">
+                Login
+            </a>
+        </div>
+    </header>
+
+    <!-- Register Card -->
+    <main class="flex-1 flex items-center justify-center p-4 py-10">
+        <div class="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200/80 overflow-hidden">
+            <div class="gradient-header px-6 py-6 text-white text-center">
+                <div class="w-12 h-12 rounded-2xl bg-white/15 mx-auto flex items-center justify-center text-2xl mb-3 shadow-inner">
+                    📝
+                </div>
+                <h2 class="text-xl font-bold">Create Your Account</h2>
+                <p class="text-xs text-blue-100 mt-1">Start tracking your expenses privately & smartly</p>
+            </div>
+
+            <form id="registerForm" onsubmit="handleRegister(event)" class="p-6 sm:p-8 space-y-4">
+                <!-- Error Alert -->
+                <div id="errorBox" class="hidden p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center space-x-2">
+                    <i class="fa-solid fa-circle-exclamation"></i>
+                    <span id="errorText"></span>
+                </div>
+
+                <div>
+                    <label for="fullName" class="block text-xs font-bold text-slate-700 mb-1.5">Full Name</label>
+                    <div class="relative">
+                        <i class="fa-solid fa-user absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                        <input type="text" id="fullName" required minlength="2" placeholder="e.g. Disha Prajapati"
+                               class="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    </div>
+                </div>
+
+                <div>
+                    <label for="email" class="block text-xs font-bold text-slate-700 mb-1.5">Email Address</label>
+                    <div class="relative">
+                        <i class="fa-solid fa-envelope absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                        <input type="email" id="email" required placeholder="you@example.com"
+                               class="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    </div>
+                </div>
+
+                <div>
+                    <label for="password" class="block text-xs font-bold text-slate-700 mb-1.5">Password (min 6 characters)</label>
+                    <div class="relative">
+                        <i class="fa-solid fa-lock absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                        <input type="password" id="password" required minlength="6" placeholder="Create a strong password"
+                               class="w-full pl-9 pr-10 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        <button type="button" onclick="togglePassword('password', this)" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer">
+                            <i class="fa-regular fa-eye text-xs"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div>
+                    <label for="confirmPassword" class="block text-xs font-bold text-slate-700 mb-1.5">Confirm Password</label>
+                    <div class="relative">
+                        <i class="fa-solid fa-shield-halved absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                        <input type="password" id="confirmPassword" required minlength="6" placeholder="Re-enter your password"
+                               class="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    </div>
+                </div>
+
+                <button type="submit" id="registerBtn"
+                        class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-2.5 rounded-xl shadow-md transition flex items-center justify-center space-x-2 cursor-pointer">
+                    <i class="fa-solid fa-user-plus"></i>
+                    <span>Create Account & Continue</span>
+                </button>
+
+                <div class="pt-3 border-t border-slate-100 text-center text-xs text-slate-500">
+                    Already have an account?
+                    <a href="/login" class="text-blue-600 font-bold hover:underline ml-1">Login here</a>
+                </div>
+            </form>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="py-4 border-t border-slate-200 bg-white/80 backdrop-blur text-xs text-slate-500">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2">
+            <p class="font-medium text-slate-600 flex items-center">
+                <span>Designed & Developed with <span class="text-rose-500">❤️</span> by</span>
+                <strong class="ml-1 text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">Disha Prajapati</strong>
+            </p>
+            <p class="text-[11px] text-slate-400">
+                Smart Expense Tracker &copy; 2026-2027 • Secure Local Authentication
+            </p>
+        </div>
+    </footer>
+
+    <script>
+        function togglePassword(inputId, btn) {
+            const input = document.getElementById(inputId);
+            const icon = btn.querySelector('i');
+            if (input.type === 'password') {
+                input.type = 'text';
+                icon.className = 'fa-regular fa-eye-slash text-xs';
+            } else {
+                input.type = 'password';
+                icon.className = 'fa-regular fa-eye text-xs';
+            }
+        }
+
+        async function handleRegister(e) {
+            e.preventDefault();
+            const full_name = document.getElementById('fullName').value.trim();
+            const email = document.getElementById('email').value.trim();
+            const password = document.getElementById('password').value;
+            const confirmPassword = document.getElementById('confirmPassword').value;
+            const errBox = document.getElementById('errorBox');
+            const errText = document.getElementById('errorText');
+            const btn = document.getElementById('registerBtn');
+
+            errBox.classList.add('hidden');
+
+            if (password !== confirmPassword) {
+                errText.textContent = 'Passwords do not match. Please check again.';
+                errBox.classList.remove('hidden');
+                return;
+            }
+
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Creating account...</span>';
+
+            try {
+                const res = await fetch('/api/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ full_name, email, password })
+                });
+                const data = await res.json();
+
+                if (res.ok && data.success) {
+                    window.location.href = '/';
+                } else {
+                    errText.textContent = data.error || 'Registration failed.';
+                    errBox.classList.remove('hidden');
+                }
+            } catch (err) {
+                errText.textContent = 'Unable to connect to server. Please try again.';
+                errBox.classList.remove('hidden');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fa-solid fa-user-plus"></i><span>Create Account & Continue</span>';
+            }
+        }
+    </script>
+</body>
+</html>

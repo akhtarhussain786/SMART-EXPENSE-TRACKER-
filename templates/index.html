@@ -34,8 +34,8 @@
                 </div>
             </div>
 
-            <!-- Month Selector & New Expense Button -->
-            <div class="flex items-center space-x-3">
+            <!-- Month Selector, User Profile & New Expense Button -->
+            <div class="flex flex-wrap items-center gap-2.5 sm:gap-3">
                 <div class="flex items-center bg-white/10 backdrop-blur rounded-lg px-3 py-1.5 border border-white/20">
                     <label for="monthPicker" class="text-xs font-semibold mr-2 text-blue-100">Month:</label>
                     <input type="month" id="monthPicker" class="bg-transparent text-white text-sm font-medium focus:outline-none cursor-pointer">
@@ -43,6 +43,14 @@
                 <button onclick="openModal()" class="bg-emerald-500 hover:bg-emerald-600 text-white font-semibold text-sm px-4 py-2 rounded-lg shadow-sm transition flex items-center space-x-2 cursor-pointer">
                     <i class="fa-solid fa-plus"></i>
                     <span>Add Expense</span>
+                </button>
+                <div class="flex items-center space-x-2 bg-white/10 rounded-lg px-3 py-1.5 border border-white/20">
+                    <i class="fa-solid fa-circle-user text-blue-200 text-sm"></i>
+                    <span id="userDisplayName" class="text-xs font-semibold text-white">User</span>
+                </div>
+                <button onclick="logoutUser()" title="Logout" class="bg-rose-500/85 hover:bg-rose-600 text-white font-semibold text-xs px-3 py-2 rounded-lg shadow-sm transition flex items-center space-x-1.5 cursor-pointer">
+                    <i class="fa-solid fa-right-from-bracket"></i>
+                    <span class="hidden sm:inline">Logout</span>
                 </button>
             </div>
         </div>
@@ -338,9 +346,34 @@
             document.getElementById('typeFilter').addEventListener('change', loadTransactionsList);
 
             // Initial load
+            loadCurrentUser();
             loadCategories();
             loadDashboardData();
         });
+
+        async function loadCurrentUser() {
+            try {
+                const res = await fetch('/api/me');
+                if (res.status === 401) {
+                    window.location.href = '/login';
+                    return;
+                }
+                const data = await res.json();
+                if (data && data.user) {
+                    document.getElementById('userDisplayName').textContent = data.user.full_name;
+                }
+            } catch (err) {
+                console.error("Auth check failed:", err);
+            }
+        }
+
+        async function logoutUser() {
+            try {
+                await fetch('/api/logout', { method: 'POST' });
+            } finally {
+                window.location.href = '/login';
+            }
+        }
 
         // 1. Fetch Categories
         async function loadCategories() {

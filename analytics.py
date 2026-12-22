@@ -11,7 +11,7 @@ class AnalyticsEngine:
     def __init__(self, db: Database):
         self.db = db
 
-    def get_monthly_summary(self, month_year: str) -> Dict[str, Any]:
+    def get_monthly_summary(self, month_year: str, user_id: int = 1) -> Dict[str, Any]:
         """
         Calculates income, expense, balance, savings rate for a given YYYY-MM.
         """
@@ -21,21 +21,21 @@ class AnalyticsEngine:
             # Total Income
             cursor.execute("""
                 SELECT COALESCE(SUM(amount), 0) FROM transactions 
-                WHERE type = 'income' AND date LIKE ?
-            """, (f"{month_year}%",))
+                WHERE type = 'income' AND date LIKE ? AND user_id = ?
+            """, (f"{month_year}%", user_id))
             total_income = cursor.fetchone()[0]
 
             # Total Expense
             cursor.execute("""
                 SELECT COALESCE(SUM(amount), 0) FROM transactions 
-                WHERE type = 'expense' AND date LIKE ?
-            """, (f"{month_year}%",))
+                WHERE type = 'expense' AND date LIKE ? AND user_id = ?
+            """, (f"{month_year}%", user_id))
             total_expense = cursor.fetchone()[0]
 
             # Transaction counts
             cursor.execute("""
-                SELECT COUNT(*) FROM transactions WHERE date LIKE ?
-            """, (f"{month_year}%",))
+                SELECT COUNT(*) FROM transactions WHERE date LIKE ? AND user_id = ?
+            """, (f"{month_year}%", user_id))
             tx_count = cursor.fetchone()[0]
 
         net_savings = total_income - total_expense
@@ -50,11 +50,11 @@ class AnalyticsEngine:
             "transaction_count": tx_count
         }
 
-    def get_category_breakdown(self, month_year: str, trans_type: str = "expense") -> List[Dict[str, Any]]:
+    def get_category_breakdown(self, month_year: str, trans_type: str = "expense", user_id: int = 1) -> List[Dict[str, Any]]:
         """
         Returns spending or earnings grouped by category with percentages.
         """
-        summary = self.get_monthly_summary(month_year)
+        summary = self.get_monthly_summary(month_year, user_id=user_id)
         total = summary['total_expense'] if trans_type == 'expense' else summary['total_income']
 
         with self.db.get_connection() as conn:
@@ -64,10 +64,10 @@ class AnalyticsEngine:
                        SUM(t.amount) as amount, COUNT(t.id) as count
                 FROM transactions t
                 JOIN categories c ON t.category_id = c.id
-                WHERE t.type = ? AND t.date LIKE ?
+                WHERE t.type = ? AND t.date LIKE ? AND t.user_id = ?
                 GROUP BY c.id
                 ORDER BY amount DESC
-            """, (trans_type, f"{month_year}%"))
+            """, (trans_type, f"{month_year}%", user_id))
 
             rows = cursor.fetchall()
             results = []
@@ -84,27 +84,27 @@ class AnalyticsEngine:
                 })
             return results
 
-    def get_payment_method_breakdown(self, month_year: str) -> List[Dict[str, Any]]:
+    def get_payment_method_breakdown(self, month_year: str, user_id: int = 1) -> List[Dict[str, Any]]:
         """Breakdown of expenses by payment method (UPI, Card, Cash, etc.)"""
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
                 SELECT payment_method, SUM(amount) as total, COUNT(*) as count
                 FROM transactions
-                WHERE type = 'expense' AND date LIKE ?
+                WHERE type = 'expense' AND date LIKE ? AND user_id = ?
                 GROUP BY payment_method
                 ORDER BY total DESC
-            """, (f"{month_year}%",))
+            """, (f"{month_year}%", user_id))
             return [dict(row) for row in cursor.fetchall()]
 
-    def generate_smart_insights(self, month_year: str) -> List[Dict[str, str]]:
+    def generate_smart_insights(self, month_year: str, user_id: int = 1) -> List[Dict[str, str]]:
         """
         Generates actionable, human-readable insights and advisory tips based on user data.
         """
         insights = []
-        summary = self.get_monthly_summary(month_year)
-        cat_breakdown = self.get_category_breakdown(month_year, "expense")
-        budget_status = self.db.get_budget_status(month_year)
+        summary = self.get_monthly_summary(month_year, user_id=user_id)
+        cat_breakdown = self.get_category_breakdown(month_year, "expense", user_id=user_id)
+        budget_status = self.db.get_budget_status(month_year, user_id=user_id)
 
         # 1. Budget Alerts
         for b in budget_status:

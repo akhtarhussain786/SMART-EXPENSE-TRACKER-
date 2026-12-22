@@ -5,7 +5,9 @@ Handles SQLite connection, schema creation, data seeding, and CRUD operations.
 
 import sqlite3
 import os
-from datetime import datetime
+import hashlib
+import secrets
+from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional, Tuple
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "expense_tracker.db")
@@ -119,6 +121,28 @@ class Database:
         """Creates tables and populates default categories and smart rules if empty."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
+
+            # Users table for Authentication
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    full_name TEXT NOT NULL,
+                    email TEXT UNIQUE NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
+            # Sessions table for persistent web login
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    expires_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+                )
+            """)
             
             # Categories table
             cursor.execute("""
@@ -135,6 +159,7 @@ class Database:
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS transactions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL DEFAULT 1,
                     date TEXT NOT NULL,
                     type TEXT NOT NULL CHECK(type IN ('expense', 'income')),
                     category_id INTEGER NOT NULL,
@@ -147,14 +172,15 @@ class Database:
                 )
             """)
 
-            # Budgets table (Category-level monthly limits)
+            # Budgets table (Category-level monthly limits per user)
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS budgets (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL DEFAULT 1,
                     category_id INTEGER NOT NULL,
                     month_year TEXT NOT NULL,  -- Format: 'YYYY-MM'
                     amount_limit REAL NOT NULL CHECK(amount_limit >= 0),
-                    UNIQUE(category_id, month_year),
+                    UNIQUE(user_id, category_id, month_year),
                     FOREIGN KEY (category_id) REFERENCES categories (id) ON DELETE CASCADE
                 )
             """)
@@ -167,6 +193,33 @@ class Database:
                     category_name TEXT NOT NULL
                 )
             """)
+
+            # Safe migration for existing databases created before multi-user auth
+            cursor.execute("PRAGMA table_info(transactions)")
+            tx_cols = [col[1] for col in cursor.fetchall()]
+            if "user_id" not in tx_cols:
+                cursor.execute("ALTER TABLE transactions ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1")
+
+            cursor.execute("PRAGMA table_info(budgets)")
+            b_cols = [col[1] for col in cursor.fetchall()]
+            if "user_id" not in b_cols:
+                cursor.execute("""
+                    CREATE TABLE budgets_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL DEFAULT 1,
+                        category_id INTEGER NOT NULL,
+                        month_year TEXT NOT NULL,
+                        amount_limit REAL NOT NULL CHECK(amount_limit >= 0),
+                        UNIQUE(user_id, category_id, month_year),
+                        FOREIGN KEY (category_id) REFERENCES categories (id) ON DELETE CASCADE
+                    )
+                """)
+                cursor.execute("""
+                    INSERT INTO budgets_new (id, user_id, category_id, month_year, amount_limit)
+                    SELECT id, 1, category_id, month_year, amount_limit FROM budgets
+                """)
+                cursor.execute("DROP TABLE budgets")
+                cursor.execute("ALTER TABLE budgets_new RENAME TO budgets")
 
             conn.commit()
 
@@ -198,6 +251,100 @@ class Database:
                 )
                 conn.commit()
 
+    # --- User & Session Authentication Operations ---
+    @staticmethod
+    def _hash_password(password: str, salt: Optional[str] = None) -> str:
+        if not salt:
+            salt = secrets.token_hex(16)
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
+        return f"{salt}${dk.hex()}"
+
+    @staticmethod
+    def _verify_password(password: str, stored_hash: str) -> bool:
+        try:
+            salt, expected_hex = stored_hash.split("$", 1)
+            candidate_hash = Database._hash_password(password, salt)
+            return secrets.compare_digest(candidate_hash, stored_hash)
+        except Exception:
+            return False
+
+    def register_user(self, full_name: str, email: str, password: str) -> Dict[str, Any]:
+        clean_name = full_name.strip()
+        clean_email = email.strip().lower()
+        if not clean_name or not clean_email or len(password) < 6:
+            raise ValueError("Full name, valid email, and password (min 6 chars) are required.")
+
+        pwd_hash = self._hash_password(password)
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT id FROM users WHERE email = ?", (clean_email,))
+            if cursor.fetchone():
+                raise ValueError("An account with this email already exists.")
+
+            cursor.execute(
+                "INSERT INTO users (full_name, email, password_hash) VALUES (?, ?, ?)",
+                (clean_name, clean_email, pwd_hash)
+            )
+            conn.commit()
+            user_id = cursor.lastrowid
+            return {"id": user_id, "full_name": clean_name, "email": clean_email}
+
+    def authenticate_user(self, email: str, password: str) -> Optional[Dict[str, Any]]:
+        clean_email = email.strip().lower()
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT id, full_name, email, password_hash FROM users WHERE email = ?", (clean_email,))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            if not self._verify_password(password, row["password_hash"]):
+                return None
+            return {"id": row["id"], "full_name": row["full_name"], "email": row["email"]}
+
+    def create_session(self, user_id: int, days_valid: int = 7) -> str:
+        token = secrets.token_urlsafe(32)
+        expires_at = (datetime.utcnow() + timedelta(days=days_valid)).isoformat()
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
+                (token, user_id, expires_at)
+            )
+            conn.commit()
+        return token
+
+    def get_user_by_session(self, token: Optional[str]) -> Optional[Dict[str, Any]]:
+        if not token:
+            return None
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT u.id, u.full_name, u.email, s.expires_at
+                FROM sessions s
+                JOIN users u ON s.user_id = u.id
+                WHERE s.token = ?
+            """, (token,))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            try:
+                if datetime.fromisoformat(row["expires_at"]) < datetime.utcnow():
+                    cursor.execute("DELETE FROM sessions WHERE token = ?", (token,))
+                    conn.commit()
+                    return None
+            except Exception:
+                return None
+            return {"id": row["id"], "full_name": row["full_name"], "email": row["email"]}
+
+    def delete_session(self, token: Optional[str]) -> bool:
+        if not token:
+            return False
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            conn.commit()
+            return cursor.rowcount > 0
+
     # --- Category Operations ---
     def get_categories(self, cat_type: Optional[str] = None) -> List[Dict[str, Any]]:
         with self.get_connection() as conn:
@@ -218,7 +365,7 @@ class Database:
     # --- Transaction Operations ---
     def add_transaction(self, date: str, trans_type: str, category_name: str, 
                         amount: float, description: str, payment_method: str = "UPI", 
-                        notes: str = "") -> int:
+                        notes: str = "", user_id: int = 1) -> int:
         cat = self.get_category_by_name(category_name)
         if not cat:
             # Create category on the fly if needed
@@ -233,24 +380,25 @@ class Database:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                INSERT INTO transactions (date, type, category_id, amount, description, payment_method, notes)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (date, trans_type, cat_id, float(amount), description.strip(), payment_method, notes.strip()))
+                INSERT INTO transactions (user_id, date, type, category_id, amount, description, payment_method, notes)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (user_id, date, trans_type, cat_id, float(amount), description.strip(), payment_method, notes.strip()))
             conn.commit()
             return cursor.lastrowid
 
     def get_transactions(self, month_year: Optional[str] = None, 
                          trans_type: Optional[str] = None,
                          category_id: Optional[int] = None,
-                         search_query: Optional[str] = None) -> List[Dict[str, Any]]:
+                         search_query: Optional[str] = None,
+                         user_id: int = 1) -> List[Dict[str, Any]]:
         query = """
-            SELECT t.id, t.date, t.type, t.amount, t.description, t.payment_method, t.notes,
+            SELECT t.id, t.user_id, t.date, t.type, t.amount, t.description, t.payment_method, t.notes,
                    c.name as category_name, c.icon as category_icon, c.color as category_color, c.id as category_id
             FROM transactions t
             JOIN categories c ON t.category_id = c.id
-            WHERE 1=1
+            WHERE t.user_id = ?
         """
-        params = []
+        params: List[Any] = [user_id]
         if month_year:
             query += " AND t.date LIKE ?"
             params.append(f"{month_year}%")
@@ -272,45 +420,56 @@ class Database:
             cursor.execute(query, params)
             return [dict(row) for row in cursor.fetchall()]
 
-    def delete_transaction(self, tx_id: int) -> bool:
+    def delete_transaction(self, tx_id: int, user_id: Optional[int] = None) -> bool:
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("DELETE FROM transactions WHERE id = ?", (tx_id,))
+            if user_id is not None:
+                cursor.execute("DELETE FROM transactions WHERE id = ? AND user_id = ?", (tx_id, user_id))
+            else:
+                cursor.execute("DELETE FROM transactions WHERE id = ?", (tx_id,))
             conn.commit()
             return cursor.rowcount > 0
 
     def update_transaction(self, tx_id: int, date: str, trans_type: str, category_name: str,
-                           amount: float, description: str, payment_method: str, notes: str) -> bool:
+                           amount: float, description: str, payment_method: str, notes: str,
+                           user_id: Optional[int] = None) -> bool:
         cat = self.get_category_by_name(category_name)
         if not cat:
             return False
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("""
-                UPDATE transactions
-                SET date = ?, type = ?, category_id = ?, amount = ?, description = ?, payment_method = ?, notes = ?
-                WHERE id = ?
-            """, (date, trans_type, cat['id'], float(amount), description, payment_method, notes, tx_id))
+            if user_id is not None:
+                cursor.execute("""
+                    UPDATE transactions
+                    SET date = ?, type = ?, category_id = ?, amount = ?, description = ?, payment_method = ?, notes = ?
+                    WHERE id = ? AND user_id = ?
+                """, (date, trans_type, cat['id'], float(amount), description, payment_method, notes, tx_id, user_id))
+            else:
+                cursor.execute("""
+                    UPDATE transactions
+                    SET date = ?, type = ?, category_id = ?, amount = ?, description = ?, payment_method = ?, notes = ?
+                    WHERE id = ?
+                """, (date, trans_type, cat['id'], float(amount), description, payment_method, notes, tx_id))
             conn.commit()
             return cursor.rowcount > 0
 
     # --- Budget Operations ---
-    def set_budget(self, category_name: str, month_year: str, amount_limit: float) -> bool:
+    def set_budget(self, category_name: str, month_year: str, amount_limit: float, user_id: int = 1) -> bool:
         cat = self.get_category_by_name(category_name)
         if not cat:
             return False
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                INSERT INTO budgets (category_id, month_year, amount_limit)
-                VALUES (?, ?, ?)
-                ON CONFLICT(category_id, month_year) 
+                INSERT INTO budgets (user_id, category_id, month_year, amount_limit)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id, category_id, month_year) 
                 DO UPDATE SET amount_limit = excluded.amount_limit
-            """, (cat['id'], month_year, float(amount_limit)))
+            """, (user_id, cat['id'], month_year, float(amount_limit)))
             conn.commit()
             return True
 
-    def get_budget_status(self, month_year: str) -> List[Dict[str, Any]]:
+    def get_budget_status(self, month_year: str, user_id: int = 1) -> List[Dict[str, Any]]:
         """
         Calculates budget limit, actual spend, remaining, and percentage used for each category in a month.
         """
@@ -325,12 +484,12 @@ class Database:
                     COALESCE(b.amount_limit, 0) as budget_limit,
                     COALESCE(SUM(t.amount), 0) as actual_spent
                 FROM categories c
-                LEFT JOIN budgets b ON c.id = b.category_id AND b.month_year = ?
-                LEFT JOIN transactions t ON c.id = t.category_id AND t.date LIKE ? AND t.type = 'expense'
+                LEFT JOIN budgets b ON c.id = b.category_id AND b.month_year = ? AND b.user_id = ?
+                LEFT JOIN transactions t ON c.id = t.category_id AND t.date LIKE ? AND t.type = 'expense' AND t.user_id = ?
                 WHERE c.type = 'expense'
                 GROUP BY c.id
                 ORDER BY budget_limit DESC, actual_spent DESC
-            """, (month_year, f"{month_year}%"))
+            """, (month_year, user_id, f"{month_year}%", user_id))
             
             results = []
             for row in cursor.fetchall():
